@@ -27,7 +27,11 @@ from custom_components.cz_weather_summary.const import (
     DOMAIN,
 )
 from custom_components.cz_weather_summary.coordinator import build_llm_input, options_hash
-from custom_components.cz_weather_summary.llm import OpenAIAuthError, OpenAIError
+from custom_components.cz_weather_summary.llm import (
+    OpenAIAuthError,
+    OpenAIError,
+    OpenAIModelNotFoundError,
+)
 from custom_components.cz_weather_summary.openmeteo import OpenMeteoError
 
 from .conftest import load_json
@@ -232,6 +236,36 @@ async def test_failed_scheduled_run_is_retried(hass, entry, sources, freezer, ha
     await hass.async_block_till_done(wait_background_tasks=True)
     assert llm.await_count == 2
     assert hass.states.get(entity_id).attributes["last_error"] is None
+
+
+async def test_model_not_found_is_not_retried(
+    hass, entry, sources, freezer, hass_storage
+) -> None:
+    """A retired model fails once; retrying every 30 minutes wouldn't help."""
+    freezer.move_to(datetime(2026, 10, 18, 5, 59, 0, tzinfo=TZ))
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "data": {
+            **SUMMARY,
+            "generated_at": "2026-10-17T06:00:05+02:00",
+            "locations": [],
+            "options_hash": options_hash(entry.options),
+        },
+    }
+    _, _, llm = sources
+    entity_id = await _setup(hass, entry)
+    llm.side_effect = OpenAIModelNotFoundError("OpenAI HTTP 404: not found")
+
+    freezer.move_to(datetime(2026, 10, 18, 6, 0, 0, tzinfo=TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert llm.await_count == 1
+    assert "404" in hass.states.get(entity_id).attributes["last_error"]
+
+    freezer.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert llm.await_count == 1
 
 
 async def test_retries_reset_for_next_scheduled_run(

@@ -39,7 +39,7 @@ from .const import (
     STORAGE_VERSION,
     TIMEZONE,
 )
-from .llm import OpenAIAuthError, OpenAIClient, OpenAIError
+from .llm import OpenAIAuthError, OpenAIClient, OpenAIError, OpenAIModelNotFoundError
 from .openmeteo import OpenMeteoError, async_get_point_forecast, summarize
 
 _LOGGER = logging.getLogger(__name__)
@@ -214,6 +214,8 @@ class CzWeatherCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except OpenAIAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
+        except OpenAIModelNotFoundError as err:
+            return self._failed(str(err), retry=False)
         except OpenAIError as err:
             return self._failed(str(err))
 
@@ -230,10 +232,11 @@ class CzWeatherCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._store.async_save(data)
         return data
 
-    def _failed(self, error: str) -> dict[str, Any]:
+    def _failed(self, error: str, retry: bool = True) -> dict[str, Any]:
         """Keep the previous summary but report the error, or fail if there is none."""
         _LOGGER.warning("Weather summary update failed: %s", error)
-        self._schedule_retry()
+        if retry:
+            self._schedule_retry()
         if not self.data:
             raise UpdateFailed(error)
         return {**self.data, "last_error": error}

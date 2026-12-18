@@ -11,6 +11,7 @@ from custom_components.cz_weather_summary.llm import (
     OpenAIAuthError,
     OpenAIClient,
     OpenAIError,
+    OpenAIModelNotFoundError,
     chat_models,
     default_model,
     parse_summary,
@@ -40,9 +41,18 @@ def test_chat_models_filter() -> None:
         "gpt-5-mini",
         "gpt-5-pro",
         "o3-pro-2025-06-10",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
     ]
-    assert chat_models(ids) == ["gpt-4o-mini", "gpt-5-mini", "o4-mini"]
-    assert default_model(chat_models(ids), "x") == "gpt-5-mini"
+    assert chat_models(ids) == [
+        "gpt-4o-mini",
+        "gpt-5-mini",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "o4-mini",
+    ]
+    assert default_model(chat_models(ids), "x") == "gpt-6.1-terra"
+    assert default_model(["gpt-4o-mini", "gpt-6-luna"], "x") == "gpt-6-luna"
     assert default_model(["gpt-9", "gpt-9-mini"], "x") == "gpt-9-mini"
     assert default_model([], "fallback") == "fallback"
 
@@ -101,3 +111,46 @@ async def test_json_object_fallback(hass, aioclient_mock) -> None:
     calls = aioclient_mock.mock_calls
     assert [c[2]["response_format"]["type"] for c in calls] == ["json_schema", "json_object"]
     assert "reasoning_effort" not in calls[0][2]
+
+
+async def test_reasoning_effort_for_newer_models(hass, aioclient_mock) -> None:
+    """gpt-6 models get low reasoning effort, gpt-4o doesn't."""
+    from custom_components.cz_weather_summary.llm import _REASONING
+
+    assert _REASONING.match("gpt-6.1-terra")
+    assert _REASONING.match("gpt-5.4-mini")
+    assert not _REASONING.match("gpt-4o-mini")
+    assert not _REASONING.match("gpt-4.1-mini")
+
+
+async def test_model_not_found(hass, aioclient_mock) -> None:
+    """404 raises OpenAIModelNotFoundError without a fallback request."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    aioclient_mock.post(
+        f"{OPENAI_BASE_URL}/chat/completions",
+        status=404,
+        json={"error": {"message": "The requested resource or model was not found."}},
+    )
+    client = OpenAIClient(async_get_clientsession(hass), "sk")
+    with pytest.raises(OpenAIModelNotFoundError, match="was not found"):
+        await client.async_summarize("gpt-5-mini", "p", {})
+    assert aioclient_mock.call_count == 1
+
+
+async def test_reasoning_effort_fallback(hass, aioclient_mock) -> None:
+    """A model rejecting reasoning_effort is retried without it."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    aioclient_mock.post(
+        f"{OPENAI_BASE_URL}/chat/completions",
+        status=400,
+        json={"error": {"message": "Unsupported value: 'reasoning_effort' does not support 'low'"}},
+    )
+    client = OpenAIClient(async_get_clientsession(hass), "sk")
+    with pytest.raises(OpenAIError):
+        await client.async_summarize("gpt-6.1-terra", "p", {})
+    calls = aioclient_mock.mock_calls
+    assert calls[0][2]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in calls[1][2]
+    assert calls[1][2]["response_format"]["type"] == "json_schema"

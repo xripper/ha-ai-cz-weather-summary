@@ -18,9 +18,9 @@ _EXCLUDE = re.compile(
     r"|-pro\b|deep-research|computer-use"
 )
 # Reasoning models: keep latency and cost low.
-_REASONING = re.compile(r"^(gpt-5|o\d)")
+_REASONING = re.compile(r"^(gpt-([5-9]|\d{2,})|o\d)")
 _INCLUDE = re.compile(r"^(gpt-|o\d|chatgpt-)")
-PREFERRED_MODELS = ("gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini")
+PREFERRED_MODELS = ("gpt-6.1-terra", "gpt-6-luna", "gpt-5.4-mini")
 
 SUMMARY_SCHEMA = {
     "type": "object",
@@ -40,6 +40,10 @@ class OpenAIError(Exception):
 
 class OpenAIAuthError(OpenAIError):
     """Invalid API key."""
+
+
+class OpenAIModelNotFoundError(OpenAIError):
+    """Model doesn't exist (e.g. retired); retrying won't help."""
 
 
 def chat_models(model_ids: list[str]) -> list[str]:
@@ -77,6 +81,11 @@ class OpenAIClient:
                 if resp.status == 401:
                     raise OpenAIAuthError("Invalid OpenAI API key")
                 body = await resp.text()
+                if resp.status == 404:
+                    raise OpenAIModelNotFoundError(
+                        f"OpenAI HTTP 404: {_error_message(body)}"
+                        " (the model was probably retired, choose another one in the options)"
+                    )
                 if resp.status >= 400:
                     raise OpenAIError(f"OpenAI HTTP {resp.status}: {_error_message(body)}")
                 return json.loads(body)
@@ -113,9 +122,14 @@ class OpenAIClient:
         }
         try:
             data = await self._request("POST", "/chat/completions", request)
-        except OpenAIAuthError:
+        except (OpenAIAuthError, OpenAIModelNotFoundError):
             raise
         except OpenAIError as err:
+            if "reasoning_effort" in str(err) and "reasoning_effort" in request:
+                # Not every newer model accepts this value; let it use its default.
+                request = {k: v for k, v in request.items() if k != "reasoning_effort"}
+                data = await self._request("POST", "/chat/completions", request)
+                return parse_summary(data)
             if "response_format" not in str(err) and "json_schema" not in str(err):
                 raise
             # Older models only support plain JSON mode.

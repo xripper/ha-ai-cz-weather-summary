@@ -15,7 +15,7 @@ import aiohttp
 
 from custom_components.cz_weather_summary.chmi import ChmiClient, ChmiError, find_region
 from custom_components.cz_weather_summary.coordinator import build_llm_input
-from custom_components.cz_weather_summary.const import DEFAULT_PROMPT
+from custom_components.cz_weather_summary.const import DEFAULT_MODEL, DEFAULT_PROMPT
 from custom_components.cz_weather_summary.llm import OpenAIClient
 from custom_components.cz_weather_summary.openmeteo import async_get_point_forecast, summarize
 from homeassistant.util import dt as dt_util
@@ -48,7 +48,7 @@ async def main(places: list[str]) -> None:
 
         if key := os.environ.get("OPENAI_API_KEY"):
             client = OpenAIClient(session, key)
-            model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+            model = os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
             result = await client.async_summarize(model, DEFAULT_PROMPT, payload)
             print(json.dumps(result, ensure_ascii=False, indent=2))
 

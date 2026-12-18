@@ -16,7 +16,7 @@ CONF_REGION = "region"
 
 MAX_LOCATIONS = 3
 
-DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_MODEL = "gpt-6.1-terra"
 DEFAULT_UPDATE_TIME = "06:00:00"
 
 SERVICE_REFRESH = "refresh"
